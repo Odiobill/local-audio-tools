@@ -1,0 +1,55 @@
+{
+  "engine_repository": "https://github.com/ServeurpersoCom/acestep.cpp",
+  "engine_commit": "07abf07da3a9c1c45bd85aabed401644f8eb7c72",
+  "ggml_commit": "210138933b22221ced02943b7b6e4308610ab530",
+  "backend": "HIP/ROCm",
+  "gpu_architecture": "gfx1200",
+  "models": {
+    "repo_id": "Serveurperso/ACE-Step-1.5-GGUF",
+    "revision": "666ac70204440867d8c01ba4b119cc79c95b370a",
+    "files": [
+      {
+        "rfilename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "blobId": "1d3bc4fb98111a4433e7483b16ae497ea0bb2a44",
+        "size": 784144960,
+        "lfs": {
+          "sha256": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
+          "size": 784144960,
+          "pointerSize": 134
+        }
+      },
+      {
+        "rfilename": "acestep-5Hz-lm-4B-Q8_0.gguf",
+        "blobId": "44b5ba4cd77ecc3cc1cd14a006cd6e1e7fe0cdef",
+        "size": 4457323648,
+        "lfs": {
+          "sha256": "972f91147a167f0c041f1b158d67985a82c0f6a852e68cdf70e46030cf08b1bc",
+          "size": 4457323648,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "acestep-v15-turbo-Q8_0.gguf",
+        "blobId": "b9e4d195b26493f858b48aac1e31e964ad7c63eb",
+        "size": 2549528000,
+        "lfs": {
+          "sha256": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+          "size": 2549528000,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "vae-BF16.gguf",
+        "blobId": "10a01a944349ba7fc42b53aefda89f8673000df7",
+        "size": 337420928,
+        "lfs": {
+          "sha256": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
+          "size": 337420928,
+          "pointerSize": 134
+        }
+      }
+    ]
+  },
+  "build_directory": "build-hip",
+  "compiler": "AMD clang version 22.0.0git (/srcdest/rocm-llvm f58b06dce1f9c15707c5f808fd002e18c2accf7e)"
+}

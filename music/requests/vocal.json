@@ -1,0 +1,23 @@
+{
+  "inference_steps": 8,
+  "shift": 3.0,
+  "guidance_scale": 1.0,
+  "seed": 123,
+  "lm_seed": 123,
+  "lm_batch_size": 1,
+  "synth_batch_size": 1,
+  "lm_mode": "generate",
+  "use_cot_caption": false,
+  "output_format": "wav24",
+  "synth_model": "acestep-v15-turbo-Q8_0.gguf",
+  "lm_model": "acestep-5Hz-lm-4B-Q8_0.gguf",
+  "vae": "vae-BF16.gguf",
+  "timesignature": "4",
+  "peak_clip": 0,
+  "caption": "Warm acoustic indie pop song, clear expressive female lead singing in English, fingerpicked acoustic guitar, gentle bass and light drums, hopeful intimate mood, clear balanced recording",
+  "lyrics": "[Verse]\nMorning light upon the floor\nFinds the dreams we kept before\nOpen windows, open skies\nWatch a little hope arise\n\n[Chorus]\nTake the road into the day\nLet the rhythm lead the way\nEvery step a place to start\nCarry sunlight in your heart",
+  "duration": 40,
+  "bpm": 100,
+  "keyscale": "G major",
+  "vocal_language": "en"
+}

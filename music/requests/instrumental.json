@@ -1,0 +1,23 @@
+{
+  "inference_steps": 8,
+  "shift": 3.0,
+  "guidance_scale": 1.0,
+  "seed": 42,
+  "lm_seed": 42,
+  "lm_batch_size": 1,
+  "synth_batch_size": 1,
+  "lm_mode": "generate",
+  "use_cot_caption": false,
+  "output_format": "wav24",
+  "synth_model": "acestep-v15-turbo-Q8_0.gguf",
+  "lm_model": "acestep-5Hz-lm-4B-Q8_0.gguf",
+  "vae": "vae-BF16.gguf",
+  "timesignature": "4",
+  "peak_clip": 0,
+  "caption": "Warm instrumental jazz trio, mellow acoustic piano melody, upright bass, gentle brushed drums, intimate room, relaxed morning mood, clear balanced recording, no vocals",
+  "lyrics": "[Instrumental]",
+  "duration": 30,
+  "bpm": 90,
+  "keyscale": "C major",
+  "vocal_language": "unknown"
+}

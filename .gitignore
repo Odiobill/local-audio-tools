@@ -1,0 +1,32 @@
+# Local environments, caches and generated assets
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+outputs/
+work/
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.log
+# Private credentials and local settings
+.env
+.env.*
+!.env.example
+*.token
+.DS_Store
+# Separately cloned/downloaded/built upstream components
+/music/engine/
+/music/models/
+/music/build*/
+# Earlier local planning notes; public setup lives under root docs/
+/sfx/docs/
+/music/docs/
