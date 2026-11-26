@@ -8,17 +8,19 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-GPU_LOCK = '/tmp/local-audio-radeon.lock'
+sys.path.insert(0, str(ROOT / 'scripts'))
+from audio_runtime import GPU_LOCK
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true', help='Print argv as JSON without running it')
-    parser.add_argument('tool', choices=['sfx', 'music', 'loop'])
+    parser.add_argument('tool', choices=['sfx', 'music', 'loop', 'voice'])
     parser.add_argument('arguments', nargs=argparse.REMAINDER, help='Arguments passed to the selected CLI')
     args = parser.parse_args()
     commands = {
-        'sfx': [str(ROOT / 'sfx/.venv/bin/python'), str(ROOT / 'sfx/sfx.py')],
+        'sfx': [str(ROOT / 'music/loop-tools/.venv/bin/python'), str(ROOT / 'sfx/sfx.py')],
+        'voice': [sys.executable, str(ROOT / 'voice/dialogue.py')],
         'music': [sys.executable, str(ROOT / 'music/generate.py')],
         'loop': [str(ROOT / 'music/loop-tools/.venv/bin/python'), str(ROOT / 'music/make_loop.py')],
     }

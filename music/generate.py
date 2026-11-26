@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import subprocess
 import sys
 import time
@@ -11,6 +12,57 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / 'scripts'))
+import audio_runtime
+
+
+# The previous installation accepted these four-file bundle selectors in requests.
+LEGACY_SETTINGS = {
+    'synth_model': 'acestep-v15-turbo-Q8_0.gguf',
+    'lm_model': 'acestep-5Hz-lm-4B-Q8_0.gguf',
+    'vae': 'vae-BF16.gguf',
+    'lm_mode': 'generate', 'peak_clip': 0,
+    'lm_batch_size': 1, 'synth_batch_size': 1,
+}
+REQUEST_OPTIONS = {
+    'bpm': 'bpm', 'keyscale': 'keyscale', 'timesignature': 'timesignature',
+    'use_cot_caption': 'use_cot_caption', 'shift': 'shift',
+    'lm_temperature': 'lm_temperature', 'lm_top_k': 'lm_top_k',
+    'lm_top_p': 'lm_top_p', 'lm_cfg_scale': 'lm_guidance_scale',
+    'lm_negative_prompt': 'negative_prompt', 'solver': 'sampler_mode',
+}
+
+
+def device_index(value):
+    match = re.fullmatch(r'(?:Vulkan|ROCm)?([0-9]+)', str(value), re.IGNORECASE)
+    if not match:
+        raise ValueError('Choose a Vulkan device index, for example --device 0 or --device Vulkan0.')
+    return int(match[1])
+
+
+def generation_args(data, output):
+    codes = data.get('audio_codes', '')
+    args = ['--family', 'ace_step', '--task', 'gen', '--task-route', 'text2music',
+            '--text', data['caption'], '--lyrics', data['lyrics'],
+            '--duration-seconds', str(expected_audio_seconds(data)), '--seed', str(data['seed']),
+            '--num-inference-steps', str(data.get('inference_steps') or 8),
+            '--guidance-scale', str(data.get('guidance_scale') or 1.0)]
+    if data.get('vocal_language'):
+        args.extend(['--language', data['vocal_language']])
+    options = {'shift': 3.0, **data}
+    if not options['shift']:
+        options['shift'] = 3.0
+    for field, native_name in REQUEST_OPTIONS.items():
+        if field in options:
+            value = options[field]
+            if isinstance(value, bool):
+                value = str(value).lower()
+            args.extend(['--request-option', f'{native_name}={value}'])
+    if codes:
+        tokens = ''.join(f'<|audio_code_{int(code)}|>' for code in codes.split(','))
+        args.extend(['--request-option', f'audio_codes={tokens}'])
+    return args + ['--session-option', 'ace_step.mem_saver=true', '--metrics', '--log',
+                   '--out-format', 'pcm24', '--out', str(output / 'request00.wav')]
 
 
 def check_loop_request(data, bars, crossfade_ms):
@@ -40,16 +92,51 @@ def prepare_run(source, output, *, loop_bars=None, crossfade_ms=100):
         raise ValueError('Set duration to a finite number between 10 and 600 seconds.')
     if data.get('task_type', 'text2music') != 'text2music':
         raise ValueError('This launcher handles text2music. Use the native tools for editing tasks.')
-    for key in ('lm_batch_size', 'synth_batch_size'):
-        if data.get(key, 1) != 1:
-            raise ValueError('This launcher generates one track per run; batch sizes must be 1.')
+    allowed = {'caption', 'lyrics', 'duration', 'seed', 'lm_seed', 'output_format', 'task_type',
+               'inference_steps', 'guidance_scale', 'vocal_language', 'audio_codes',
+               *LEGACY_SETTINGS, *REQUEST_OPTIONS}
+    unexpected = sorted(set(data) - allowed)
+    if unexpected:
+        raise ValueError(f'Unsupported music options: {", ".join(unexpected)}. Remove them or use a request template.')
+    for key, default in LEGACY_SETTINGS.items():
+        if key in data and (type(data[key]) is not type(default) or data[key] != default):
+            raise ValueError(f'Unsupported {key}={data[key]!r}. Remove {key} to use the pinned audio.cpp bundle.')
     data.setdefault('output_format', 'wav24')
     if data['output_format'] != 'wav24':
-        raise ValueError('This launcher validates wav24 output. Other formats are available through the native CLI.')
+        raise ValueError('Set output_format to wav24 for stereo PCM24 output.')
+    data.setdefault('seed', data.get('lm_seed', 42))
     for key in ('seed', 'lm_seed'):
-        data.setdefault(key, 42)
-        if type(data[key]) is not int or not 0 <= data[key] <= 2**32 - 1:
+        if key in data and (type(data[key]) is not int or not 0 <= data[key] <= 2**32 - 1):
             raise ValueError(f'{key} must be an integer between 0 and 2**32 - 1.')
+    if data['seed'] != data.get('lm_seed', data['seed']):
+        raise ValueError('audio.cpp uses one seed. Remove lm_seed or set it to the same value as seed.')
+    if not isinstance(data.get('lyrics'), str) or not data['lyrics'].strip():
+        raise ValueError('Supply the lyrics to sing, or [Instrumental]. The bundled planner does not write lyrics.')
+    if 'use_cot_caption' in data and type(data['use_cot_caption']) is not bool:
+        raise ValueError('use_cot_caption must be a JSON boolean.')
+    for key in ('lm_top_k', 'bpm', 'inference_steps'):
+        if key in data and (type(data[key]) is not int or data[key] < 0):
+            raise ValueError(f'{key} must be a non-negative integer.')
+    if data.get('inference_steps', 8) > 8:
+        raise ValueError('The pinned Turbo checkpoint supports up to eight inference steps.')
+    if data.get('guidance_scale', 1) not in (0, 1):
+        raise ValueError('The pinned Turbo checkpoint ignores classifier-free guidance. Use guidance_scale 1.')
+    for key in ('shift', 'guidance_scale', 'lm_temperature', 'lm_top_p', 'lm_cfg_scale'):
+        if key in data and (type(data[key]) not in (int, float) or not math.isfinite(data[key])):
+            raise ValueError(f'{key} must be a finite number.')
+    for key in ('vocal_language', 'keyscale', 'lm_negative_prompt'):
+        if key in data and not isinstance(data[key], str):
+            raise ValueError(f'{key} must be a string.')
+    if 'timesignature' in data and type(data['timesignature']) not in (str, int):
+        raise ValueError('timesignature must be a meter numerator such as "4".')
+    if data.get('solver', 'euler') not in ('euler', 'heun'):
+        raise ValueError('Choose solver euler or heun for this runtime.')
+    codes = data.get('audio_codes', '')
+    if not isinstance(codes, str) or (codes and any(
+        not re.fullmatch(r'[0-9]{1,5}', code.strip()) or int(code) >= 64000
+        for code in codes.split(',')
+    )):
+        raise ValueError('audio_codes must contain comma-separated ACE-Step codes between 0 and 63999.')
     if loop_bars is not None:
         check_loop_request(data, loop_bars, crossfade_ms)
     output.mkdir(parents=True, exist_ok=False)
@@ -57,15 +144,14 @@ def prepare_run(source, output, *, loop_bars=None, crossfade_ms=100):
     return data
 
 
-def gpu_device_path():
-    for card in sorted(Path('/sys/class/drm').glob('card[0-9]*')):
-        p = card / 'device'
-        try:
-            if (p / 'vendor').read_text().strip() == '0x1002' and (p / 'mem_info_vram_used').exists():
-                return p
-        except OSError:
-            pass
-    return None
+def gpu_device_path(index):
+    devices = audio_runtime.devices()['devices']
+    selected = next((entry for entry in devices if entry['backend'] == 'vulkan' and entry['index'] == index), None)
+    if selected is None:
+        raise ValueError(f'Vulkan device {index} is unavailable. Check the Vulkan driver and render-node access.')
+    bus = selected.get('pci_bus_id')
+    sysfs = Path('/sys/bus/pci/devices') / bus if bus else None
+    return selected, sysfs if sysfs and (sysfs / 'mem_info_vram_used').exists() else None
 
 
 def read_counter(device, name):
@@ -82,7 +168,8 @@ def run_stage(name, command, output, device):
     start = time.perf_counter()
     print(f'{name}: running on the selected device; log: {output / (name + ".log")}', flush=True)
     with (output / (name + '.log')).open('w') as log:
-        process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        pass_fds = audio_runtime.lock_fds() if name == 'generate' else ()
+        process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, pass_fds=pass_fds)
         try:
             while True:
                 used = read_counter(device, 'mem_info_vram_used')
@@ -106,9 +193,46 @@ def run_stage(name, command, output, device):
               'vram_baseline_bytes': baseline, 'peak_observed_total_vram_bytes': peak,
               'peak_observed_gpu_busy_percent': busy, 'telemetry_device': str(device) if device else None,
               'telemetry_note': '0.5-second samples of total GPU use, including desktop and other processes; not a process allocation peak.'}
-    if code:
-        raise RuntimeError(f'{name} exited with {code}; inspect {output / (name + ".log")}')
     return result
+
+
+def record_stage(metadata, name, command, output, device):
+    stage = run_stage(name, command, output, device)
+    metadata['stages'][name] = stage
+    if stage['exit_code']:
+        raise RuntimeError(f'{name} exited with {stage["exit_code"]}. Inspect {output / (name + ".log")}.')
+
+
+def native_metrics(log):
+    timings = {}
+    devices = {}
+    metrics = {}
+    planner = {}
+    for line in log.read_text(errors='replace').splitlines():
+        match = re.match(r'\[TIMING [^]]+\] (\S+) (.+)$', line)
+        if match:
+            key, value = match.groups()
+            if key.endswith('_ms'):
+                timings[key] = float(value)
+            elif key.endswith('.weights.buffer_name'):
+                devices.setdefault(key, []).append(value)
+        elif line.startswith('[TRACE '):
+            for key in ('ace_step.planner.code.desired_codes', 'ace_step.pre_dit.raw_target_latent_frames',
+                        'ace_step.pre_dit.lyric_tokens'):
+                label = '] ' + key + ' '
+                if label in line:
+                    planner[key] = int(line.split(label, 1)[1])
+        elif line.startswith('metrics.') and '=' in line:
+            key, value = line.split('=', 1)
+            metrics[key[8:]] = value
+    return {'timings_ms': timings, 'weight_buffers': devices, 'metrics': metrics, 'planner': planner}
+
+
+def check_weight_buffers(buffers, device):
+    for component in ('dit', 'vae.decoder', 'text_encoder'):
+        key = f'ace_step.{component}.weights.buffer_name'
+        if device not in buffers.get(key, []):
+            raise RuntimeError(f'Native log did not confirm {component} weights on {device}. Inspect generate.log.')
 
 
 def expected_audio_seconds(request):
@@ -151,39 +275,54 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('request', type=Path, help='ACE-Step text2music request JSON')
     parser.add_argument('output_dir', type=Path, help='New directory for one track, settings and logs')
-    parser.add_argument('--device', default='ROCm0', help='Explicit GGML device; default: ROCm0')
+    parser.add_argument('--device', default='0', help='Vulkan device index (default 0), e.g. 1 or Vulkan1')
     parser.add_argument('--loop-bars', type=int, help='Export an instrumental loop of this many estimated bars, plus a three-repeat preview')
     parser.add_argument('--loop-crossfade-ms', type=float, default=100, help='Loop seam blend, 1–500 ms (default: 100)')
     args = parser.parse_args(argv)
     output = args.output_dir.resolve()
     metadata = None
     try:
-        for name in ('ace-lm', 'ace-synth'):
-            if not (ROOT / 'build-hip' / name).is_file():
-                raise RuntimeError(f'Missing build-hip/{name}; see README.md for the build command.')
+        index = device_index(args.device)
+        base = audio_runtime.command('music', device=index)
+        installation = audio_runtime.provenance('music')
         loop_python = ROOT / 'loop-tools' / '.venv' / 'bin' / 'python'
         if args.loop_bars is not None and not loop_python.is_file():
-            raise RuntimeError('Loop tools are missing. Run `uv sync --project loop-tools --python 3.12 --frozen`.')
+            raise RuntimeError('Run uv sync --project music/loop-tools --python 3.12 --frozen from the repository root.')
         data = prepare_run(args.request.resolve(), output, loop_bars=args.loop_bars, crossfade_ms=args.loop_crossfade_ms)
-        metadata = {'created_utc': datetime.now(timezone.utc).isoformat(), 'device': args.device,
+        metadata = {'created_utc': datetime.now(timezone.utc).isoformat(), 'device': f'Vulkan{index}',
                     'status': 'running', 'stages': {}, 'request': data,
-                    'installation': json.loads((ROOT / 'installation.json').read_text())}
-        device = gpu_device_path()
-        for stage, binary, request in [('lm', 'ace-lm', 'request.json'), ('synth', 'ace-synth', 'request0.json')]:
-            command = [str(ROOT / 'build-hip' / binary), '--device', args.device,
-                       '--models', str(ROOT / 'models'), '--request', str(output / request)]
-            metadata['stages'][stage] = run_stage(stage, command, output, device)
-            (output / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
-        enriched = json.loads((output / 'request0.json').read_text())
-        metadata['audio'] = validate_wav(output / 'request00.wav', expected_audio_seconds(enriched))
+                    'installation': installation, 'planner': 'acestep-5Hz-lm-1.7B'}
+        notes = []
+        if any(key in data for key in ('lm_model', 'synth_model', 'vae')):
+            notes.append('Legacy component filenames map to the bundled Turbo model with the 1.7B planner.')
+        if 'peak_clip' in data:
+            notes.append('Legacy peak_clip=0 now uses the native PCM24 output gain. Apply peak normalization in your editor if needed.')
+        if str(args.device).lower().startswith('rocm'):
+            notes.append(f'Legacy {args.device} selects Vulkan device {index}.')
+        metadata['compatibility_notes'] = notes
+        for note in notes:
+            print(note, file=sys.stderr)
+        (output / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        metadata['gpu'], device = gpu_device_path(index)
+        record_stage(metadata, 'generate', base + generation_args(data, output), output, device)
+        metadata['native'] = native_metrics(output / 'generate.log')
+        check_weight_buffers(metadata['native']['weight_buffers'], metadata['device'])
+        # audio.cpp exports the waveform and stage metrics. Preserve reusable
+        # effective settings separately from the original component selectors.
+        effective = {key: value for key, value in data.items() if key not in LEGACY_SETTINGS and key != 'lm_seed'}
+        (output / 'request0.json').write_text(json.dumps(effective, indent=2, ensure_ascii=False) + '\n')
+        latent_frames = metadata['native']['planner'].get('ace_step.pre_dit.raw_target_latent_frames')
+        expected_seconds = latent_frames / 25 if latent_frames else expected_audio_seconds(data)
+        metadata['audio'] = validate_wav(output / 'request00.wav', expected_seconds)
         metadata['audio']['requested_seconds'] = data['duration']
         metadata['audio']['target_difference_seconds'] = round(metadata['audio']['seconds'] - data['duration'], 6)
         if args.loop_bars is not None:
+            (output / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
             command = [str(loop_python), str(ROOT / 'make_loop.py'), str(output / 'request00.wav'), str(output),
                        '--bars', str(args.loop_bars), '--bpm', str(data['bpm']),
                        '--beats-per-bar', str(data.get('timesignature', '4')),
                        '--crossfade-ms', str(args.loop_crossfade_ms)]
-            metadata['stages']['loop'] = run_stage('loop', command, output, None)
+            record_stage(metadata, 'loop', command, output, None)
             metadata['loop'] = json.loads((output / 'loop.json').read_text())
         metadata['status'] = 'passed'
         metadata['total_stage_seconds'] = round(sum(s['seconds'] for s in metadata['stages'].values()), 3)

@@ -1,0 +1,35 @@
+{
+  "title": "The Last Ferry",
+  "voices": {
+    "rowan": {
+      "description": "An older man with a low, slightly gravelly baritone. Quiet, measured, dry delivery. Conversational American English.",
+      "seed": 123
+    },
+    "mina": {
+      "description": "A young woman with a bright, clear higher voice. Curious, quick, lively delivery. Conversational American English.",
+      "seed": 729
+    }
+  },
+  "lines": [
+    {
+      "speaker": "rowan",
+      "text": "There. That light on the water. Do you see it?",
+      "pause_after_ms": 180
+    },
+    {
+      "speaker": "mina",
+      "text": "I see three lights. Which one is ours?",
+      "pause_after_ms": 230
+    },
+    {
+      "speaker": "rowan",
+      "text": "The one by the old pier.",
+      "pause_after_ms": 160
+    },
+    {
+      "speaker": "mina",
+      "text": "Then we'd better start waving.",
+      "pause_after_ms": 0
+    }
+  ]
+}

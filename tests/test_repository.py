@@ -15,13 +15,13 @@ class EntryPoints(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / 'scripts/audio.py'), *args],
                               capture_output=True, text=True)
 
-    def test_sfx_uses_repo_environment_and_shared_lock(self):
+    def test_sfx_uses_cpu_audio_environment_and_shared_lock(self):
         result = self.run_cli('--dry-run', 'sfx', 'generate', 'a click', '--output', 'relative.wav')
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = json.loads(result.stdout)
         self.assertEqual(argv[:5], ['flock', '--no-fork', '-n', '-E', '75'])
         self.assertEqual(argv[5], '/tmp/local-audio-radeon.lock')
-        self.assertEqual(argv[6:8], [str(ROOT / 'sfx/.venv/bin/python'), str(ROOT / 'sfx/sfx.py')])
+        self.assertEqual(argv[6:8], [str(ROOT / 'music/loop-tools/.venv/bin/python'), str(ROOT / 'sfx/sfx.py')])
         self.assertEqual(argv[-2:], ['--output', 'relative.wav'])
 
     def test_music_and_sfx_share_lock(self):
@@ -52,7 +52,8 @@ class EntryPoints(unittest.TestCase):
         import os
         import shutil
         with tempfile.TemporaryDirectory() as folder:
-            for name, route in [('local-sfx', 'sfx'), ('local-music', 'music')]:
+            for name, route, script in [('local-sfx', 'sfx', 'sfx.py'), ('local-voice', 'voice', 'dialogue.py'),
+                                        ('local-music', 'music', 'generate.py')]:
                 link = Path(folder) / name
                 link.symlink_to(ROOT / 'skills' / name, target_is_directory=True)
                 env = dict(os.environ)
@@ -60,7 +61,7 @@ class EntryPoints(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(link / 'scripts/run.py'), '--dry-run', '--help'],
                                         env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(route + ('/sfx.py' if route == 'sfx' else '/generate.py'), result.stdout)
+                self.assertEqual(json.loads(result.stdout)[7], str(ROOT / route / script))
                 copied = Path(folder) / ('copied-' + name)
                 shutil.copytree(ROOT / 'skills' / name, copied)
                 env['LOCAL_AUDIO_TOOLS_ROOT'] = str(ROOT)
@@ -92,6 +93,7 @@ class SkillInstallation(unittest.TestCase):
                 module.install(ROOT, target, backups, replace=True)
             self.assertEqual(list(backups.rglob('sentinel'))[0].read_text(), 'preserve me')
             self.assertEqual(original.resolve(), ROOT / 'skills/local-sfx')
+            self.assertEqual((target / 'local-voice').resolve(), ROOT / 'skills/local-voice')
 
     def test_existing_skills_are_preserved_and_replacement_is_idempotent(self):
         spec = importlib.util.spec_from_file_location('install_skills', ROOT / 'scripts/install_skills.py')

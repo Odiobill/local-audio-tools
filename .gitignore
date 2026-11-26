@@ -30,3 +30,7 @@ work/
 # Earlier local planning notes; public setup lives under root docs/
 /sfx/docs/
 /music/docs/
+# VoxCPM2 native source, build, SDK and model weights
+/voice/local/
+# Verified audio.cpp installation and native model packages
+/runtime/local/

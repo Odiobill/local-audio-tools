@@ -1,6 +1,6 @@
 # Music, songs and instrumental loops
 
-[Build the pinned engine and download the models](../docs/music-setup.md) first. Commands here run from the repository root. Inference is native C++/HIP; the launcher uses standard-library Python. Only loop analysis needs the separate Python DSP environment.
+[Install the pinned audio.cpp Vulkan runtime and ACE-Step bundle](../docs/music-setup.md) first. Run commands from the repository root.
 
 ```bash
 python3 scripts/audio.py music music/requests/instrumental.json outputs/track-001
@@ -8,19 +8,21 @@ python3 scripts/audio.py music music/requests/vocal.json outputs/song-001
 python3 scripts/audio.py music --help
 ```
 
-Choose a new output directory each run. Copy and adapt a request template for your project. Set `caption`, `duration`, `bpm`, `keyscale`, `vocal_language` and `lyrics`. `[Instrumental]` selects instrumental music; for singing supply your own lyrics with section markers, or an empty string for automatic lyrics. The sample lyrics are original example text. Keep the exact `.gguf` model filenames, `lm_mode: generate`, batch sizes of 1 and `output_format: wav24`.
+Choose a fresh output directory. Copy a request template and adapt its caption, lyrics, duration, BPM, key, meter and vocal language. Use the literal `[Instrumental]` marker for an instrumental, or supply song lyrics with section markers and line breaks. The bundled planner conditions on these lyrics. To commission original lyrics, have the local-music skill draft them into the request. The vocal template contains an original example verse and chorus.
 
-Both `seed` and `lm_seed` are unsigned 32-bit integers, defaulting to 42. Duration is a 10–600-second target, subject to model context/memory limits; start with 30–60 seconds. Audio-code count controls actual duration at five codes/second, so report the measured result rather than assuming the request duration. Seeds aid repeatability within the pinned stack but do not guarantee bit-identical results across different hardware/software.
+The launcher selects ACE-Step 1.5 Turbo Q8 with its bundled 1.7B semantic planner. It uses one unsigned 32-bit `seed` (default 42) for planning and synthesis. `duration` is a 10–600-second target, subject to available memory and model context. Start with 30–60 seconds. The default device is Vulkan 0. Use `--device 1` or `--device Vulkan1` to select another. Prompt prefill runs on CPU, and each run records the Vulkan device and native weight placements.
 
-Each run retains:
+Each run keeps these files together.
 
-- `request.json`: normalized input including both seeds.
-- `request0.json`: language-model enrichment and audio codes.
-- `request00.wav`: stereo 48 kHz PCM24 source track.
-- `lm.log`, `synth.log`: native logs.
-- `run.json`: status, stage times, source/model provenance and WAV measurements.
+- `request.json` records the input and its normalized defaults.
+- `request0.json` holds reusable effective request settings. audio.cpp keeps its generated semantic tokens internal. Previously exported comma-separated `audio_codes` can be supplied for replay.
+- `request00.wav` is the stereo 48 kHz PCM24 source track at the native output gain.
+- `generate.log` contains the native load, planner, diffusion, VAE and timing diagnostics.
+- `run.json` records the command, engine and model pins, device, stage times, telemetry, measured WAV properties and any migration notices. The AMD sysfs samples measure whole-device use at 0.5-second intervals where available.
 
-Default device is explicit `ROCm0`; `--device` selects another GGML device. Some unsupported operations can still use CPU. Native inference uses local weights. Sampled VRAM telemetry polls AMD sysfs every 0.5 seconds and includes desktop/other processes; it is not a precise process allocation peak. Failed stages retain logs and a failed record where available; partial-stage timing is not retained.
+### Requests from the earlier music launcher
+
+Existing copies of all three shipped templates are accepted. The previous component filenames select the shared bundle, including the 1.7B planner. A legacy `--device ROCm0` selects Vulkan device 0. Equal `seed` and `lm_seed` values use the same seed. For unequal values, keep the desired `seed` and remove `lm_seed`. Legacy `peak_clip: 0` uses the native PCM24 gain and records the change. For percentile normalization or mastering, process the retained WAV in an audio editor. The launcher reports unsupported custom fields before creating the destination.
 
 ## Instrumental loops
 
@@ -47,7 +49,3 @@ python3 scripts/audio.py loop /absolute/path/source.wav outputs/edited-loop \
 ```
 
 The postprocessor rejects silent, truncated, too-short or untrackable input, and existing loop/preview/metadata files. Keep source and provenance when importing or converting the result.
-
-## Native tools
-
-For advanced upstream operations, inspect `music/engine/docs/ARCHITECTURE.md` and binary help. Direct native calls bypass the shared wrapper lock and can overwrite numbered outputs; use fresh task-owned directories. Engine/GGML and model revisions plus file checksums are in `installation.json`; model downloads also produce `models/manifest.json`.

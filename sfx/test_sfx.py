@@ -3,8 +3,12 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+import json
+import sys
+from unittest.mock import patch
 import sfx
 import numpy as np
+import soundfile as sf
 
 class CliValidationTests(unittest.TestCase):
     def rejected(self, *args):
@@ -41,6 +45,69 @@ class CliValidationTests(unittest.TestCase):
         self.assertTrue(args.offline)
         self.assertEqual(args.seconds,5)
         self.assertEqual(args.seed,42)
+
+    def test_legacy_cpu_offload_is_rejected(self):
+        self.rejected('A click', '--cpu-offload')
+
+
+class NativeOutputTests(unittest.TestCase):
+    def test_float_render_is_trimmed_and_published_with_verified_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / 'knock.wav'
+            fake_cli = root / 'native.py'
+            fake_cli.write_text("""
+import os
+import sys
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+args = sys.argv[1:]
+def option(name):
+    return args[args.index(name) + 1]
+assert option('--out-format') == 'float32'
+assert option('--backend') == 'vulkan'
+assert 'sampler_mode=dpmpp-3m-sde' in args
+assert option('--text') == 'knock, rattle'
+assert not any(a.startswith('negative_prompt=') for a in args)
+assert os.read(int(option('--fixture-fd')), 1) == b'X'
+audio = np.zeros((100, 2), dtype=np.float32)
+audio[4:9, 1] = 1.0
+sf.write(option('--out'), audio, 44100, subtype='FLOAT')
+Path(option('--log-file')).write_text(''.join(
+    '[TIMING ts=0] stable_audio.foundation.' + part + '.weights.buffer_name Vulkan0\\n'
+    for part in ('t5_base', 'rf_dit', 'oobleck')) + '[TIMING ts=0] session.wall_ms 12.5\\n')
+""")
+            fixture = [sys.executable, str(fake_cli), '--backend', 'vulkan', '--device', '0', '--model', 'example']
+            provenance = {'engine_release':'v0.9.6', 'model_repo':'stabilityai/stable-audio-open-1.0',
+                          'model_revision':'fixture-revision', 'model_sha256':{'model.safetensors':'fixture'}}
+            devices = {'devices':[{'backend':'vulkan', 'index':0, 'name':'Vulkan0', 'type':'gpu',
+                                   'description':'Fixture Radeon'}]}
+            args = sfx.parse_args(['generate', 'knock| rattle', '--negative-prompt', '', '--seconds', '0.001', '--trim-silence',
+                                   '--trim-padding-ms', '0', '--output', str(out)])
+            with tempfile.TemporaryFile() as descriptor:
+                descriptor.write(b'X')
+                descriptor.seek(0)
+                fixture.extend(['--fixture-fd', str(descriptor.fileno())])
+                with patch.object(sfx.audio_runtime, 'command', return_value=fixture), \
+                     patch.object(sfx.audio_runtime, 'provenance', return_value=provenance), \
+                     patch.object(sfx.audio_runtime, 'devices', return_value=devices), \
+                     patch.object(sfx.audio_runtime, 'lock_fds', return_value=(descriptor.fileno(),)), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    sfx.generate(args)
+            metadata = json.loads(out.with_suffix('.json').read_text())
+            self.assertEqual(metadata['generated_frames'], 44)
+            self.assertEqual(metadata['prompt'], 'knock| rattle')
+            self.assertEqual(metadata['frames'], 5)
+            self.assertEqual(metadata['model_revision'], 'fixture-revision')
+            self.assertTrue(metadata['offline'])
+            self.assertEqual(metadata['backend'], 'vulkan')
+            self.assertEqual(metadata['sampler'], 'dpmpp-3m-sde')
+            self.assertEqual(metadata['output_sha256'], sfx.audio_runtime.digest(out))
+            self.assertEqual(sf.info(out).subtype, 'PCM_24')
+            samples, rate = sf.read(out)
+            self.assertEqual((samples.shape, rate), ((5, 2), 44100))
+            np.testing.assert_allclose(samples[:, 1], 0.98, atol=2e-7)
 
 class SilenceTrimTests(unittest.TestCase):
     def test_trim_keeps_both_channel_activity_padding_and_internal_pause(self):

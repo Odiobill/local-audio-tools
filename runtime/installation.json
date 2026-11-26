@@ -1,0 +1,80 @@
+{
+  "engine": {
+    "repo": "https://github.com/0xShug0/audio.cpp",
+    "release": "v0.9.6",
+    "commit": "04a37f2e80ff2dbcdd84cc67848a970bd02a73e0",
+    "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.6/audio-v0.9.6-bin-ubuntu-x64-vulkan-portable.tar.gz",
+    "size": 93520711,
+    "sha256": "9effac5d30a24b86a5de9a9ec37a5b2db77695590cb96ae5e6a580f5588be361",
+    "binary_sha256": "36c4a51f9b4019c7d22d5687ad4106d83e51c59a98d12bb3cb3fb8082ec3e539",
+    "tree_sha256": "0a4fc5957b6d17d334f758d8ef616c3219506d8af87ed1b21982ed1d1d5040f1"
+  },
+  "models": {
+    "sfx": {
+      "repo": "stabilityai/stable-audio-open-1.0",
+      "revision": "f21265c1e2710b3bd2386596943f0007f55f802e",
+      "entry": ".",
+      "files": {
+        "model.safetensors": {
+          "source": "model.safetensors",
+          "size": 4853889016,
+          "sha256": "7b20458a071231aaf32613b6fbc7945f28f34dbba4f295bb49bad56f5f66b57e"
+        },
+        "model_config.json": {
+          "source": "model_config.json",
+          "size": 4172,
+          "sha256": "b29307b92126a9edb776e34ec99fee4aafaf22645483cd4136dd65ec51fceb9a"
+        },
+        "t5gemma-b-b-ul2/config.json": {
+          "source": "text_encoder/config.json",
+          "size": 1497,
+          "sha256": "491696a2ea20e9f5e78b4f150fab241a42d9d64d75b8031cab5b91d2da62a535"
+        },
+        "t5gemma-b-b-ul2/model.safetensors": {
+          "source": "text_encoder/model.safetensors",
+          "size": 438525864,
+          "sha256": "095878c81d21f17d235e1b4aa20e9595289177e2658ef4dcec69fa5aa3b07ca2"
+        },
+        "t5gemma-b-b-ul2/tokenizer.json": {
+          "source": "tokenizer/tokenizer.json",
+          "size": 2422169,
+          "sha256": "71c33c3bf57bf2e19b4f8ac686ad8d182a79f7cd1a4921889437c453420223f1"
+        },
+        "t5gemma-b-b-ul2/tokenizer.model": {
+          "source": "tokenizer/spiece.model",
+          "size": 791656,
+          "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+        },
+        "t5gemma-b-b-ul2/tokenizer_config.json": {
+          "source": "tokenizer/tokenizer_config.json",
+          "size": 20768,
+          "sha256": "63c92e838e62d98bf80514739be8eba70707aedf656a1faf113d5d4ae585045c"
+        }
+      }
+    },
+    "music": {
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "dac3915042a8ddfbb79f87b108214fda57e4b753",
+      "entry": "ace-step-1.5-turbo-q8_0.gguf",
+      "files": {
+        "ace-step-1.5-turbo-q8_0.gguf": {
+          "source": "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf",
+          "size": 6185468096,
+          "sha256": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+        }
+      }
+    },
+    "voice": {
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "dac3915042a8ddfbb79f87b108214fda57e4b753",
+      "entry": "voxcpm2-q8_0.gguf",
+      "files": {
+        "voxcpm2-q8_0.gguf": {
+          "source": "VoxCPM2-GGUF/voxcpm2-q8_0.gguf",
+          "size": 2955007488,
+          "sha256": "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72"
+        }
+      }
+    }
+  }
+}

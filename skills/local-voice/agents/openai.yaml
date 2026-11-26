@@ -1,0 +1,4 @@
+interface:
+  display_name: "Local Voice"
+  short_description: "Design character voices and render editable dialogue"
+  default_prompt: "Use $local-voice to design voices for my characters and render their dialogue to one WAV."

@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import time
 
-NAMES = ('local-sfx', 'local-music')
+NAMES = ('local-sfx', 'local-music', 'local-voice')
 
 
 def install(root, target, backups, replace=False):

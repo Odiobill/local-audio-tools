@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""Local Stable Audio Open CLI. Run with `uv run --frozen python sfx.py`."""
+"""Generate Stable Audio Open sound effects with the shared audio.cpp Vulkan runtime."""
 import argparse
 import importlib.metadata
 import json
 import math
 import os
+import re
+import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-MODEL = 'stabilityai/stable-audio-open-1.0'
-REVISION = 'f21265c1e2710b3bd2386596943f0007f55f802e'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import audio_runtime
+
+RATE = 44100
+SAMPLER = 'dpmpp-3m-sde'
 
 
 def frame_count(seconds, sample_rate):
-    """Match the StableAudioPipeline sample-boundary convention."""
+    """Preserve the CLI's sample-boundary convention for fractional durations."""
     return int(seconds * sample_rate)
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description='Generate sound effects locally on an AMD GPU.')
+    parser = argparse.ArgumentParser(description='Generate sound effects locally on a Vulkan GPU.')
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('doctor', help='Verify ROCm GPU computation.')
+    check = commands.add_parser('doctor', help='Run a short local Vulkan inference check.')
+    check.add_argument('--device', type=int, default=0, help='Vulkan device index (default 0).')
     gen = commands.add_parser('generate', help='Generate a stereo WAV and metadata JSON.')
     gen.add_argument('prompt')
     gen.add_argument('--negative-prompt', default='Low quality, distortion, music, speech')
@@ -31,14 +38,19 @@ def parse_args(argv=None):
     gen.add_argument('--steps', type=int, default=100)
     gen.add_argument('--guidance', type=float, default=7.0)
     gen.add_argument('--output', type=Path, default=Path('outputs/sound.wav'))
-    gen.add_argument('--offline', action='store_true', help='Require cached model files; disable Hub access.')
-    gen.add_argument('--revision', default=REVISION, help='Hub revision or pinned model commit.')
-    gen.add_argument('--cpu-offload', action='store_true', help='Keep inactive components in RAM; inference still uses the GPU.')
+    gen.add_argument('--device', type=int, default=0, help='Vulkan device index (default 0).')
+    gen.add_argument('--offline', action='store_true', help='Accepted for compatibility. Inference always uses installed files.')
+    gen.add_argument('--revision', help='Require this exact installed model revision.')
+    gen.add_argument('--cpu-offload', action='store_true', help=argparse.SUPPRESS)
     gen.add_argument('--trim-silence', action='store_true', help='Remove only leading/trailing audio below the silence threshold.')
     gen.add_argument('--trim-threshold-db', type=float, default=-60.0, help='Absolute silence threshold in dBFS, -120 to below 0 (default: -60).')
     gen.add_argument('--trim-padding-ms', type=float, default=20.0, help='Padding to retain around detected sound, in milliseconds (default: 20).')
     args = parser.parse_args(argv)
+    if args.device < 0:
+        parser.error('--device must be a nonnegative Vulkan device index')
     if args.command == 'generate':
+        if args.cpu_offload:
+            parser.error('--cpu-offload was a Diffusers option. audio.cpp uses the selected Vulkan device.')
         if not args.prompt.strip():
             parser.error('prompt must not be blank')
         if not math.isfinite(args.seconds) or not 0 < args.seconds <= 47:
@@ -58,7 +70,7 @@ def parse_args(argv=None):
         if args.output.suffix.lower() != '.wav':
             parser.error('--output must end in .wav')
         for path in (args.output, args.output.with_suffix('.json')):
-            if path.exists():
+            if os.path.lexists(path):
                 parser.error(f'refusing to overwrite {path}; choose a new output filename')
     return args
 
@@ -114,112 +126,104 @@ def prepare_audio(audio, sample_rate, *, trim=False, threshold_dbfs=-60.0, paddi
     return processed, metadata
 
 
-def gpu_info():
-    import torch
-    if not torch.version.hip:
-        raise RuntimeError('This PyTorch is not a ROCm build. Restore the environment with `uv sync --frozen`.')
-    if not torch.cuda.is_available():
-        raise RuntimeError('ROCm GPU unavailable. Run rocminfo in a normal host terminal and check /dev/kfd access.')
-    props = torch.cuda.get_device_properties(0)
-    return {'name': props.name, 'architecture': props.gcnArchName,
-            'vram_gib': round(props.total_memory / 2**30, 3),
-            'torch': torch.__version__, 'hip': torch.version.hip}
+def render(args, workdir):
+    """Render to a private float file and verify the device and exact output dimensions."""
+    import soundfile as sf
+    command = audio_runtime.command('sfx', device=args.device)
+    provenance = audio_runtime.provenance('sfx')
+    if args.revision is not None and args.revision != provenance['model_revision']:
+        raise ValueError(f"--revision must match the installed pin {provenance['model_revision']}.")
+    device = next(d for d in audio_runtime.devices()['devices']
+                  if d['backend'] == 'vulkan' and d['index'] == args.device)
+
+    intermediate = workdir / 'render.wav'
+    trace = workdir / 'engine.log'
+    # Keep the native padding until Python can slice the exact requested frame
+    # count. The release truncates using 32-bit float duration arithmetic.
+    # The native API reserves "|" for batches. Expose a single prompt per CLI call.
+    command += ['--task', 'gen', '--family', 'stable_audio', '--mode', 'offline',
+                '--text', args.prompt.replace('|', ','),
+                '--duration-seconds', str(args.seconds), '--seed', str(args.seed),
+                '--num-inference-steps', str(args.steps), '--guidance-scale', str(args.guidance),
+                '--request-option', 'sampler_mode=' + SAMPLER, '--request-option', 'sigma_min=0.3',
+                '--request-option', 'sigma_max=500', '--request-option', 'rho=1',
+                '--request-option', 'truncate_output_to_duration=false',
+                '--session-option', 'stable_audio.weight_type=f16', '--out-format', 'float32',
+                '--metrics', '--log-file', str(trace), '--out', str(intermediate)]
+    if args.negative_prompt.strip():
+        command += ['--request-option', 'negative_prompt=' + args.negative_prompt.replace('|', ',')]
+    started = time.perf_counter()
+    native = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            pass_fds=audio_runtime.lock_fds())
+    wall_seconds = time.perf_counter() - started
+    if native.returncode:
+        raise RuntimeError(f'audio.cpp exited with {native.returncode}.\n{native.stdout[-4000:].strip()}')
+    logs = trace.read_text()
+    placements = dict(re.findall(r'stable_audio\.foundation\.(\w+)\.weights\.buffer_name (\S+)', logs))
+    if any(placements.get(part) != device['name'] for part in ('t5_base', 'rf_dit', 'oobleck')):
+        raise RuntimeError(f'Expected all Foundation weight buffers on {device["name"]}, got {placements}.')
+    timings = {key: float(value) for key, value in re.findall(
+        r'\] (session\.wall_ms|stable_audio\.foundation\.(?:conditioner_ms|rf_dit_ms|oobleck_decode_ms)) ([\d.eE+-]+)',
+        logs)}
+    if 'session.wall_ms' not in timings:
+        raise RuntimeError('audio.cpp omitted its session timing.')
+    frames = frame_count(args.seconds, RATE)
+    with sf.SoundFile(intermediate) as wav:
+        if (wav.samplerate, wav.channels, wav.subtype) != (RATE, 2, 'FLOAT') or wav.frames < frames:
+            raise RuntimeError(f'Unexpected native output: {wav.frames} frames, {wav.samplerate} Hz, '
+                               f'{wav.channels} channels, {wav.subtype}; expected at least {frames} stereo float frames at {RATE} Hz.')
+        audio = wav.read(frames, dtype='float32', always_2d=True)
+    metadata = {
+        **provenance, 'model': provenance['model_repo'], 'backend': 'vulkan', 'gpu': device,
+        'weight_buffer_placements': placements, 'dtype': 'float16', 'sampler': SAMPLER,
+        'sigma_min': 0.3, 'sigma_max': 500, 'rho': 1, 'duration_padding_seconds': 6,
+        'offline': True, 'native_command': command, 'native_wall_seconds': round(wall_seconds, 3),
+        'generation_seconds': round(timings['session.wall_ms'] / 1000, 3),
+        'native_timings_ms': timings,
+        'versions': {name: importlib.metadata.version(name) for name in ('numpy', 'soundfile')},
+    }
+    return audio, metadata
 
 
-def doctor():
-    import torch
-    import torch.nn.functional as functional
-    info = gpu_info()
-    with torch.inference_mode():
-        a = torch.randn(1024, 1024, device='cuda', dtype=torch.float16)
-        matrix = a @ a.T
-        signal = torch.randn(1, 2, 8192, device='cuda', dtype=torch.float16)
-        kernel = torch.randn(8, 2, 7, device='cuda', dtype=torch.float16)
-        conv = functional.conv1d(signal, kernel)
-        torch.cuda.synchronize()
-        if not bool(torch.isfinite(matrix).all() and torch.isfinite(conv).all()):
-            raise RuntimeError('GPU computation produced nonfinite results.')
-    info.update(matrix_device=str(matrix.device), convolution_device=str(conv.device), status='passed')
-    print(json.dumps(info, indent=2))
+def doctor(device):
+    import numpy as np
+    with tempfile.TemporaryDirectory(prefix='sfx-doctor-') as folder:
+        args = argparse.Namespace(device=device, revision=None, prompt='A short wooden knock.',
+                                  negative_prompt='Music, speech', seconds=0.1, seed=42, steps=1, guidance=1.0)
+        audio, metadata = render(args, Path(folder))
+        if not np.isfinite(audio).all() or not np.any(audio):
+            raise RuntimeError('The native Vulkan smoke render produced silent or nonfinite samples.')
+    print(json.dumps({'status': 'passed', 'frames': len(audio), **metadata}, indent=2))
 
 
 def generate(args):
-    # Avoid lengthy first-use MIOpen solver searches on Radeon. Caller can override.
-    os.environ.setdefault('MIOPEN_FIND_MODE', 'FAST')
-    if args.offline:
-        os.environ['HF_HUB_OFFLINE'] = '1'
-        os.environ['TRANSFORMERS_OFFLINE'] = '1'
-    import numpy as np
     import soundfile as sf
-    import torch
-    from diffusers import StableAudioPipeline
-    from huggingface_hub import snapshot_download
-
-    info = gpu_info()
-    print(f"GPU: {info['name']} ({info['architecture']})", flush=True)
-    started = time.perf_counter()
-    snapshot = snapshot_download(
-        MODEL, revision=args.revision, local_files_only=args.offline,
-        allow_patterns=['model_index.json', 'scheduler/*', 'tokenizer/*',
-                        'text_encoder/*', 'projection_model/*', 'transformer/*', 'vae/*'],
-        ignore_patterns=['*.bin', '*.ckpt', '*.msgpack', '*.h5'], max_workers=3,
-    )
-    torch.cuda.reset_peak_memory_stats()
-    pipe = StableAudioPipeline.from_pretrained(
-        snapshot, dtype=torch.float16, use_safetensors=True, local_files_only=True,
-    )
-    if args.cpu_offload:
-        pipe.enable_model_cpu_offload()
-    else:
-        pipe.to('cuda')
-    loaded = time.perf_counter()
-    generator = torch.Generator(device='cuda').manual_seed(args.seed)
-    with torch.inference_mode():
-        result = pipe(
-            prompt=args.prompt, negative_prompt=args.negative_prompt,
-            audio_start_in_s=0.0, audio_end_in_s=args.seconds,
-            num_inference_steps=args.steps, guidance_scale=args.guidance,
-            num_waveforms_per_prompt=1, generator=generator,
-        ).audios[0]
-    torch.cuda.synchronize()
-    finished = time.perf_counter()
-    if hasattr(result, 'detach'):
-        result = result.detach().float().cpu().numpy()
-    audio = np.asarray(result, dtype=np.float32).T
-    rate = int(pipe.vae.sampling_rate)
-    frames = frame_count(args.seconds, rate)
-    audio = audio[:frames]
-    if audio.shape != (frames, 2) or not np.isfinite(audio).all():
-        raise RuntimeError(f'Invalid generated waveform shape or samples: {audio.shape}, expected {(frames, 2)}')
-    audio, audio_metadata = prepare_audio(
-        audio, rate, trim=args.trim_silence,
-        threshold_dbfs=args.trim_threshold_db, padding_ms=args.trim_padding_ms,
-    )
-    metadata = {
-        'created_utc': datetime.now(timezone.utc).isoformat(),
-        'model': MODEL, 'model_revision': Path(snapshot).name,
-        'prompt': args.prompt, 'negative_prompt': args.negative_prompt,
-        'seconds': args.seconds, 'requested_seconds': args.seconds, 'seed': args.seed, 'steps': args.steps,
-        'guidance_scale': args.guidance, 'dtype': 'float16',
-        'cpu_offload': args.cpu_offload, 'offline': args.offline,
-        'miopen_find_mode': os.environ.get('MIOPEN_FIND_MODE'),
-        'sample_rate': rate, 'channels': 2, 'subtype': 'PCM_24',
-        **audio_metadata,
-        'load_seconds': round(loaded-started, 3),
-        'generation_seconds': round(finished-loaded, 3),
-        'peak_gpu_allocated_gib': round(torch.cuda.max_memory_allocated()/2**30, 3),
-        'peak_gpu_reserved_gib': round(torch.cuda.max_memory_reserved()/2**30, 3),
-        'gpu': info,
-        'versions': {name: importlib.metadata.version(name) for name in
-                     ['torch', 'diffusers', 'transformers', 'accelerate', 'huggingface-hub', 'soundfile', 'torchsde']},
-    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    # Exclusive creation also protects against another process creating the files during inference.
-    with args.output.with_suffix('.json').open('x') as handle:
-        with args.output.open('xb') as audio_file:
-            sf.write(audio_file, audio, rate, format='WAV', subtype='PCM_24')
-        json.dump(metadata, handle, indent=2)
-        handle.write('\n')
+    with tempfile.TemporaryDirectory(dir=args.output.parent, prefix='.sfx-') as folder:
+        workdir = Path(folder)
+        audio, native_metadata = render(args, workdir)
+        audio, audio_metadata = prepare_audio(audio, RATE, trim=args.trim_silence,
+                                              threshold_dbfs=args.trim_threshold_db, padding_ms=args.trim_padding_ms)
+        staged_wav = workdir / 'result.wav'
+        sf.write(staged_wav, audio, RATE, format='WAV', subtype='PCM_24')
+        metadata = {
+            'created_utc': datetime.now(timezone.utc).isoformat(), **native_metadata,
+            'prompt': args.prompt, 'negative_prompt': args.negative_prompt,
+            'seconds': args.seconds, 'requested_seconds': args.seconds, 'seed': args.seed, 'steps': args.steps,
+            'guidance_scale': args.guidance, 'sample_rate': RATE, 'channels': 2, 'subtype': 'PCM_24',
+            **audio_metadata, 'output_sha256': audio_runtime.digest(staged_wav),
+        }
+        staged_json = workdir / 'result.json'
+        staged_json.write_text(json.dumps(metadata, indent=2) + '\n')
+        # An exclusive hard link publishes each complete file without replacing
+        # another writer's output. A visible WAV always has its sidecar.
+        sidecar = args.output.with_suffix('.json')
+        os.link(staged_json, sidecar)
+        try:
+            os.link(staged_wav, args.output)
+        except OSError:
+            sidecar.unlink()
+            raise
     print(json.dumps({'output': str(args.output.resolve()), **metadata}, indent=2))
 
 
@@ -227,7 +231,7 @@ def main():
     args = parse_args()
     try:
         if args.command == 'doctor':
-            doctor()
+            doctor(args.device)
         else:
             generate(args)
     except Exception as error:
