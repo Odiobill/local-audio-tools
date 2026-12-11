@@ -1,6 +1,6 @@
 # Local Audio Tools
 
-Generate sound effects, songs, instrumental loops and editable spoken dialogue locally. The three CLIs and their Codex skills share one **audio.cpp v0.9.6 Vulkan installation** and a GPU lock. Each generator has its own pinned model.
+Generate sound effects, songs, instrumental loops and editable spoken dialogue locally. The three CLIs and their agent skills (Codex and Antigravity) share one **audio.cpp v0.9.6 Vulkan installation** and a GPU lock. Each generator has its own pinned model.
 
 | Tool | Model | Output |
 |---|---|---|
@@ -51,19 +51,21 @@ On a multi-GPU host, pass `--device N` to SFX generation, music generation, or v
 
 Run the setup above from your existing checkout and verify the three workflows before retiring the old installations. The new inference paths are independent of the SFX PyTorch environment, the music HIP build and the voice-specific Vulkan build. Existing accepted audio can stay in place. Older shipped music templates are accepted with the new 1.7B planner, and voice revisions can reuse accepted takes from the previous engine. The music guide lists compatibility details for custom requests.
 
-## Codex skills
+## Agent skills (Codex and Antigravity)
 
-Install the skills as links into the standard user skill directory:
+Install the skills as symlinks into the shared user skill directory (`~/.agents/skills`), which both Codex and Antigravity discover automatically across all workspaces:
 
 ```bash
 python3 scripts/install_skills.py
 ```
 
-If copies already exist, use `--replace` to move them into `work/skill-backups/` before linking. `--skills-dir /path/to/skills` selects another discovery directory. Restart Codex if the skills are not visible in the current chat. Keep this checkout at its installed location; reinstall the links after moving it.
+If copies already exist, use `--replace` to move them into `work/skill-backups/` before linking. `--skills-dir /path/to/skills` selects another discovery directory (for example `~/.gemini/config/skills` for an Antigravity-only installation). Keep this checkout at its installed location; reinstall the links after moving it. Restart Codex if newly linked skills are not visible in the current chat; Antigravity picks them up automatically.
 
-Example requests include “Use $local-sfx to generate three dry sci-fi button clicks,” “Use $local-music to create an eight-bar exploration loop,” and “Use $local-voice to revise the pilot’s second line and export the dialogue.” Skills preserve project conventions and provenance; importing assets into a game remains part of the requested project task.
+Example requests include “Use `$local-sfx` to generate three dry sci-fi button clicks,” “Use `$local-music` to create an eight-bar exploration loop,” and “Use `$local-voice` to revise the pilot’s second line and export the dialogue.” In Antigravity, you can ask in natural language (the skill descriptions trigger automatically) or mention `local-sfx`, `local-music`, or `local-voice` by name. Skills preserve project conventions and provenance; importing assets into a game remains part of the requested project task.
 
-The linked skills find the checkout through their own real paths. If installing a skill as a standalone **copy**, set `LOCAL_AUDIO_TOOLS_ROOT` to the absolute path of this checkout in the environment used by Codex. The tools must still be installed separately.
+The linked skills find the checkout through their own real paths. If installing a skill as a standalone **copy**, set `LOCAL_AUDIO_TOOLS_ROOT` to the absolute path of this checkout in the environment used by the agent. The tools must still be installed separately.
+
+When running from **another project workspace** inside a terminal sandbox (such as Antigravity's default sandbox), the sandbox mounts only the active workspace and hides `~/.agents/skills/` and this checkout's runtime/models. Allow the agent to run the skill's `scripts/run.py` command outside the sandbox when prompted so it can reach this installation, the Vulkan GPU, and the shared `/tmp/local-audio-radeon.lock` host lock.
 
 ## Tests
 

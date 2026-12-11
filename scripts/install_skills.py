@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link the repository skills into Codex discovery; preserve replaced copies."""
+"""Link the repository skills into shared agent discovery (~/.agents/skills); preserve replaced copies."""
 import argparse
 from pathlib import Path
 import shutil

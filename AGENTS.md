@@ -1,6 +1,6 @@
 # Working on Local Audio Tools
 
-This repository contains three generators and their Codex skills backed by the same pinned audio.cpp Vulkan runtime. Keep model weights, environments, native engine checkouts/builds, credentials and generated media out of Git.
+This repository contains three generators and their agent skills (Codex and Antigravity) backed by the same pinned audio.cpp Vulkan runtime. Keep model weights, environments, native engine checkouts/builds, credentials and generated media out of Git.
 
 Use the root README for setup and CPU test commands. GPU inference is a separate host check and requires installed models plus Vulkan device access. Runtime and model pins live in `runtime/installation.json`. Do not download models or upgrade pinned dependencies as part of unrelated edits.
 

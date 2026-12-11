@@ -114,6 +114,26 @@ class SkillInstallation(unittest.TestCase):
             module.install(ROOT, target, backups, replace=False)
             self.assertEqual(len(list(backups.iterdir())), count)
 
+    def test_skills_have_valid_cross_agent_frontmatter_and_runners(self):
+        spec = importlib.util.spec_from_file_location('install_skills', ROOT / 'scripts/install_skills.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for name in module.NAMES:
+            skill_dir = ROOT / 'skills' / name
+            text = (skill_dir / 'SKILL.md').read_text(encoding='utf-8')
+            lines = text.splitlines()
+            self.assertEqual(lines[0], '---', f'{name} SKILL.md must start with YAML frontmatter')
+            end = lines.index('---', 1)
+            fields = {}
+            for line in lines[1:end]:
+                key, _, value = line.partition(':')
+                fields[key.strip()] = value.strip()
+            self.assertEqual(fields.get('name'), name)
+            description = fields.get('description', '')
+            self.assertTrue(description, f'{name} SKILL.md requires a non-empty description')
+            self.assertLessEqual(len(description), 1024)
+            self.assertTrue((skill_dir / 'scripts/run.py').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()
